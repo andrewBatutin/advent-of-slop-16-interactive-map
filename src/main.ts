@@ -4,11 +4,18 @@ import '@fontsource/eb-garamond/latin-600.css'
 import '@fontsource/cinzel/latin-600.css'
 import './style.css'
 import './night.css'
+import './duels.css'
+import { encounters } from './encounters'
+import { Actor, Move } from './duel-types'
+import { BattleSound } from './battle-sound'
 import type { Atlas } from './world'
 import { entries } from './entries'
 import { sky, rose, corner, dial } from './art'
 
 const paths = {
+  duel: 'M4 2L8 4L19 17L17 19L4 8ZM14 20L20 14M18 18L22 22M15 8L18 4L22 2L21 7L17 11M9 14L3 20M5 22L11 16M3 14L10 21',
+  tour: 'M16 4L20 8L16 12M20 8H7A4 4 0 0 0 3 12M8 12L4 16L8 20M4 16H17A4 4 0 0 0 21 12',
+  speaker: 'M3 9H7L12 5V19L7 15H3ZM16 8Q20 12 16 16M19 5Q26 12 19 19',
   arrow: 'M12 3V21M5 10L12 3L19 10',
   fly: 'M21 3L3 11L10 14L13 21L21 3ZM10 14L21 3',
   cube: 'M12 2L22 7.5V17L12 22L2 17V7.5ZM2 7.5L12 13L22 7.5M12 13V22M7 5L17 10',
@@ -57,6 +64,23 @@ get('#app').innerHTML = `
         <path/><path/><path/>
       </svg>
       ${openers}
+    </div>
+  </section>
+  <section id="duel-controls" aria-label="Duels">
+    <button id="duels">${icon('duel')} Watch duels</button>
+    <button id="pause-duels"></button>
+    <button id="effects" aria-pressed="false"></button>
+    <button id="tour" aria-label="Auto tour, change islands after each round" aria-pressed="false">${icon('tour')}<span>Auto tour</span></button>
+  </section>
+  <section id="scoreboard" aria-label="Current duel" hidden>
+    <div class="fighter" id="keeper">
+      <h2></h2><div class="will" role="meter" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <span></span><small></small>
+    </div>
+    <div class="round"><span>Round</span><strong></strong>${rose}</div>
+    <div class="fighter" id="shade">
+      <h2></h2><div class="will" role="meter" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <span></span><small></small>
     </div>
   </section>
   <div class="hints">Drag to orbit <i>✧</i> Scroll to zoom <i>✧</i> Select a symbol</div>
@@ -269,27 +293,138 @@ app.append(audio)
 audio.preload = 'none'
 audio.loop = true
 audio.src = './vespers.mp3'
-audio.volume = 0.64
+let musicLevel = 0.64
 const sound = get('#sound')
-function musicStatus() {
-  const on = !audio.paused
+const fx = new BattleSound()
+const effects = get('#effects')
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+let fighting = !reduced.matches
+const scoreboard = get('#scoreboard')
+const pause = get('#pause-duels')
+let watching = false
+let touring = false
+let finished = false
+const tour = get('#tour')
+function setTour(enabled: boolean) {
+  touring = enabled
+  tour.setAttribute('aria-pressed', String(enabled))
+}
+tour.onclick = () => setTour(!touring)
+function mixMusic() {
+  audio.volume = musicLevel * (watching && fx.enabled && fx.volume > 0 ? 0.84 : 1)
+}
+
+function audioStatus() {
+  mixMusic()
+  const on = !audio.paused || (fx.enabled && threeD)
   sound.setAttribute('aria-pressed', String(on))
   sound.innerHTML = icon('sound') + (on ? ' Sound on' : ' Sound off')
-  sound.title = (on ? 'Pause' : 'Play') + ' Vespers for the Soul'
+  sound.title = (on ? 'Mute' : 'Play') + (threeD ? ' music and duel effects' : ' Vespers for the Soul')
+  effects.setAttribute('aria-pressed', String(fx.enabled))
+  effects.innerHTML = icon('speaker') + (fx.enabled ? ' Effects on' : ' Effects off')
+  for (const [key, on] of [
+    ['music', !audio.paused],
+    ['fx', fx.enabled],
+  ] as const) {
+    const toggle = document.querySelector<HTMLButtonElement>('#enable-' + key)
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', String(on))
+      toggle.textContent = on ? 'On' : 'Off'
+    }
+  }
 }
-audio.onplay = audio.onpause = musicStatus
-sound.onclick = async () => {
-  if (!audio.paused) audio.pause()
-  else {
+async function setMusic(on: boolean) {
+  if (!on) audio.pause()
+  else
     try {
       await audio.play()
     } catch {
       notice('Music could not play. Tap Sound to retry.')
     }
-  }
-  musicStatus()
+  audioStatus()
 }
-musicStatus()
+async function setEffects(on: boolean) {
+  try {
+    await fx.enable(on)
+  } catch {
+    await fx.enable(false)
+    notice('Duel sounds could not play on this device.')
+  }
+  audioStatus()
+}
+audio.onplay = audio.onpause = audioStatus
+sound.onclick = () => {
+  const start = audio.paused && !(threeD && fx.enabled)
+  void setMusic(start)
+  if (threeD) void setEffects(start)
+}
+effects.onclick = () => void setEffects(!fx.enabled)
+audioStatus()
+
+function setFighting(active: boolean) {
+  fighting = active
+  world?.setFighting(active)
+  const name = active ? 'Pause duels' : 'Resume duels'
+  pause.innerHTML = icon(active ? 'pause' : 'play') + '<span>' + (active ? 'Pause' : 'Resume') + '</span>'
+  pause.setAttribute('aria-label', name)
+  pause.title = name
+  scoreboard.classList.toggle('frozen', !active)
+}
+pause.onclick = () => setFighting(!fighting)
+reduced.addEventListener('change', () => setFighting(!reduced.matches))
+setFighting(fighting)
+
+const fighters = ['#keeper', '#shade'].map((key) => ({
+  name: get(key + ' h2'),
+  bar: get(key + ' .will'),
+  fill: get(key + ' i'),
+  move: get(key + ' span'),
+  wins: get(key + ' small'),
+}))
+const round = get('.round strong')
+const verbs = [
+  'Watching',
+  'Closing in',
+  'Retreating',
+  'Striking',
+  'Casting',
+  'Warding',
+  'Evading',
+  'Staggered',
+  'Dissolving',
+  'Victory',
+  'Returning',
+]
+function status(i: number, left: Float32Array, right: Float32Array) {
+  const duel = encounters[i]!
+  const end = left[Actor.Will] === 0 || right[Actor.Will] === 0
+  const number = left[Actor.Wins]! + right[Actor.Wins]! + (end ? 0 : 1)
+  if (round.textContent !== String(number)) {
+    round.textContent = String(number)
+    scoreboard.dataset.round = String(number)
+  }
+  if (touring && finished && !end) {
+    // Wait until this frame has been submitted before changing the orbit.
+    queueMicrotask(() => {
+      if (touring && current === i) watch((i + 1) % entries.length)
+    })
+  }
+  finished = end
+  for (const [side, ui] of fighters.entries()) {
+    const row = side ? right : left
+    const will = Math.ceil(row[Actor.Will]!)
+    const move = row[Actor.Move]
+    const action = move === Move.Invoke ? (side ? duel.counter : duel.spell) : verbs[move!]!
+    const wins = row[Actor.Wins]!
+    const tally = wins + (wins === 1 ? ' win' : ' wins')
+    if (ui.move.textContent !== action) ui.move.textContent = action
+    if (ui.wins.textContent !== tally) ui.wins.textContent = tally
+    if (ui.bar.getAttribute('aria-valuenow') !== String(will)) {
+      ui.fill.style.transform = 'scaleX(' + will / 100 + ')'
+      ui.bar.setAttribute('aria-valuenow', String(will))
+    }
+  }
+}
 
 let dismiss = 0
 function notice(text: string) {
@@ -309,14 +444,31 @@ function show(content: string) {
   const volume = document.querySelector<HTMLInputElement>('#volume')
   if (volume)
     volume.oninput = () => {
-      audio.volume = volume.valueAsNumber / 100
+      musicLevel = volume.valueAsNumber / 100
+      mixMusic()
       volume.style.setProperty('--progress', volume.value + '%')
     }
+  const effectVolume = document.querySelector<HTMLInputElement>('#effect-volume')
+  if (effectVolume)
+    effectVolume.oninput = () => {
+      fx.volume = effectVolume.valueAsNumber / 100
+      mixMusic()
+      effectVolume.style.setProperty('--progress', effectVolume.value + '%')
+    }
+  const musicToggle = document.querySelector<HTMLButtonElement>('#enable-music')
+  const fxToggle = document.querySelector<HTMLButtonElement>('#enable-fx')
+  if (musicToggle) musicToggle.onclick = () => void setMusic(audio.paused)
+  if (fxToggle) fxToggle.onclick = () => void setEffects(!fx.enabled)
+  audioStatus()
   if (!dialog.open) dialog.showModal()
   dialog.scrollTop = 0
   get('#close').focus({ preventScroll: true })
 }
-dialog.onclose = () => world?.pause(false)
+function checkPause() {
+  world?.pause(dialog.open || document.hidden)
+}
+dialog.onclose = checkPause
+document.addEventListener('visibilitychange', checkPause)
 get('#close').onclick = () => dialog.close()
 dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close()
@@ -324,6 +476,20 @@ dialog.onclick = (e) => {
 get('#guide').onclick = () =>
   show(`
   <div class="rubric">Liber Novus</div><h2 id="heading">A guide to the atlas</h2>
+  <div class="volume">
+    <label for="volume">Music</label>
+    <input id="volume" type="range" value="${Math.round(musicLevel * 100)}" min="0" max="100" style="--progress:${musicLevel * 100}%">
+    <button id="enable-music" aria-label="Music"></button>
+  </div>
+  ${
+    threeD
+      ? `<div class="volume">
+    <label for="effect-volume">Effects</label>
+    <input id="effect-volume" type="range" value="${Math.round(fx.volume * 100)}" min="0" max="100" style="--progress:${fx.volume * 100}%">
+    <button id="enable-fx" aria-label="Duel effects"></button>
+  </div>`
+      : ''
+  }
   <p>What gives a life meaning? Begin with the symbol that draws your eye. Each opens a scene from Carl Jung’s <em>The Red Book</em>, retold here, followed by a personal reflection and a question.</p>
   <p>The eight outer symbols sit at the tips of four axes, like the corners of a diamond in four dimensions. Each pair holds a tension to explore.</p>
   <ul><li>Soul and Death</li><li>Desert and Tree of Life</li><li>Shadow and Sun</li><li>Serpent and Egg</li></ul>
@@ -332,11 +498,12 @@ get('#guide').onclick = () =>
     threeD
       ? `<p>Drag or use the arrow keys to orbit. Pinch or scroll to zoom. Pan with two fingers or Shift and drag. The circular arrow resets the view.</p>
   <p>Free flight lets you travel through the constellation. Drag to look around. Fly with WASD or the on-screen stick. Rise with E or descend with Q.</p>
+  <p><strong>Watch duels</strong> opens a close view of the central pair. Tap any terrace to see its duel. The two bars show each figure’s remaining will. Both return after each round. Press pause to freeze all nine duels. Turn on <strong>Auto tour</strong> to travel to the next island at the end of each round.</p>
+  <p>Each pair acts on its own. The figures read distance, fatigue and one another’s movements. Their powers come from the same symbol. These duels are original interpretations.</p>
   <p>Select an island to fly there. Close its reading to explore up close. Use the arrows beside its name to travel, or Escape to return.</p>`
       : '<p>Drag to turn the map. Use + to zoom in, then drag to pan. The circular arrow restores the opening view.</p>'
   }
   <p>Music · <em>Vespers for the Soul</em> for pipe organ, strings, harp, bells and choir.</p>
-  <label class="volume">Volume <input id="volume" type="range" value="${Math.round(audio.volume * 100)}" min="0" max="100" style="--progress:${audio.volume * 100}%" /></label>
   <small>The geometry, pairings and illustrations are original interpretations. The chapter references point to <em>Liber Novus</em>, edited by Sonu Shamdasani.</small>`)
 function index() {
   show(`<div class="rubric">Liber Novus</div><h2 id="heading">Symbol index</h2>
@@ -346,20 +513,38 @@ function index() {
 }
 get('#index').onclick = index
 function panel(open: boolean) {
+  if (open && watching) showScore(false)
   reading.hidden = !open
   world?.panel(open)
   get('#expand').setAttribute('aria-expanded', String(open))
 }
+function showScore(show: boolean) {
+  watching = show
+  finished = false
+  if (!show) setTour(false)
+  mixMusic()
+  scoreboard.hidden = !show
+  app.classList.toggle('watching', show)
+}
+
 function home() {
+  showScore(false)
   current = -1
   app.classList.remove('visiting', 'flying')
   reading.hidden = true
   world?.focus(-1)
 }
-function visit(i: number) {
+function watch(i: number) {
+  visit(i, true)
+}
+get('#duels').onclick = () => watch(8)
+
+function visit(i: number, battle = false) {
   playback(false)
   dialog.close()
   current = i
+  showScore(battle)
+  const duel = encounters[i]!
   app.classList.remove('flying')
   app.classList.add('visiting')
   const item = entries[i]!
@@ -369,15 +554,30 @@ function visit(i: number) {
     <div class="rubric">${item.theme}</div>
     <h2 id="landmark-title">${item.name}</h2>
     <small>${item.source}</small>
+    <button id="watch">${icon('duel')} Watch duel</button>
     <p>${item.story}</p>
     <div class="divider">${rose}</div>
     <p>${item.thought}</p>
     <blockquote>${item.question}</blockquote>
+    <section class="legend">
+      <h3>${duel.keeper} <em>&amp;</em> ${duel.shade}</h3>
+      <small>${duel.regalia}</small>
+      <p>${duel.tension}</p>
+    </section>
     <button class="crossing" data-entry="${opposite}">Visit ${entries[opposite]!.name} ${icon('right')}</button>`
   get('.text').scrollTop = 0
-  panel(true)
-  world?.focus(i)
-  get('#fold').focus({ preventScroll: true })
+  get('#watch').onclick = () => watch(i)
+  panel(!battle)
+  world?.focus(i, !battle, battle)
+  if (battle) {
+    for (const [side, ui] of fighters.entries()) {
+      const name = side ? duel.shade : duel.keeper
+      ui.name.textContent = name
+      ui.bar.setAttribute('aria-label', name + ' · will')
+      ui.bar.style.setProperty('--tint', '#' + (side ? duel.ember : duel.light).toString(16).padStart(6, '0'))
+    }
+    if (document.activeElement === document.body) get('#expand').focus({ preventScroll: true })
+  } else get('#fold').focus({ preventScroll: true })
 }
 get('#fold').onclick = () => panel(false)
 get('#home').onclick = home
@@ -387,8 +587,8 @@ get('#fly').onclick = () => {
   world?.startFlight()
 }
 get('#expand').onclick = () => panel(!!reading.hidden)
-get('#prev').onclick = () => visit((current + entries.length - 1) % entries.length)
-get('#next').onclick = () => visit((current + 1) % entries.length)
+get('#prev').onclick = () => visit((current + entries.length - 1) % entries.length, watching)
+get('#next').onclick = () => visit((current + 1) % entries.length, watching)
 window.addEventListener('keydown', (e) => {
   if (!dialog.open && e.key === 'Escape' && (current >= 0 || app.classList.contains('flying'))) home()
 })
@@ -423,6 +623,7 @@ function switchMode(enable: boolean) {
   playback(false)
   if (current >= 0 || app.classList.contains('flying')) home()
   threeD = enable
+  audioStatus()
   setZoom(1)
   spin = tilt = 0
   app.classList.toggle('night', enable)
@@ -446,7 +647,14 @@ async function start3D() {
     })
     if (!context || !window.WebAssembly) return unavailable()
     const { buildWorld } = await import('./world')
-    world = await buildWorld(host, context, { select: visit, fallback: unavailable })
+    world = await buildWorld(host, context, {
+      select: visit,
+      fallback: unavailable,
+      watch,
+      status,
+      sound: (source, cue, pan, gain) => fx.play(source, cue, pan, gain),
+    })
+    world.setFighting(fighting)
     switchMode(true)
   } catch (error) {
     console.warn('3D view unavailable', error)

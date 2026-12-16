@@ -1,8 +1,14 @@
 import init from './atlas.wasm?init'
+import { Actor, EventField } from '../duel-types'
 import * as THREE from 'three'
 
 type Kernel = {
   memory: WebAssembly.Memory
+  startDuels(): void
+  duelBuffer(): number
+  cueBuffer(): number
+  cueCapacity(): number
+  duelStep(dt: number): number
   nodeBuffer(): number
   pathBuffer(): number
   pathSegments(): number
@@ -37,7 +43,10 @@ export async function createEngine() {
     },
   })
   const kernel = exports as unknown as Kernel
+  kernel.startDuels()
   const array = (pointer: number, count: number) => new Float32Array(kernel.memory.buffer, pointer, count)
+  const actors = array(kernel.duelBuffer(), 18 * Actor.Stride)
+  const cues = array(kernel.cueBuffer(), kernel.cueCapacity() * EventField.Stride)
   const segments = kernel.pathSegments()
   const wedges = kernel.rockWedges(),
     layers = kernel.rockLayers()
@@ -72,7 +81,7 @@ export async function createEngine() {
     return faceted
   }
 
-  return { kernel, nodes, camera, paths, lights, segments, crag }
+  return { kernel, nodes, camera, paths, lights, segments, crag, actors, cues }
 }
 
 export type Engine = Awaited<ReturnType<typeof createEngine>>

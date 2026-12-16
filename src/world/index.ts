@@ -4,11 +4,13 @@ import { entries } from '../entries'
 import { createEngine, type Engine } from './engine'
 import { PI, cos, sin, v, pixels, clock, surfaceReady } from './craft'
 import { rock } from './islands'
+import { Duels, type BattleActions } from './duels'
+import { stageZ, floorY } from './terrace'
 import { self, sun, soul, shadow } from './relics'
 import { tree, death, desert, serpent, egg, loadBone } from './figures'
 import { setSky, horizon, dust, pathways, astrolabe, skyReady } from './heavens'
 
-type Actions = { select: (index: number) => void; fallback: () => void }
+type Actions = BattleActions & { select: (index: number) => void; fallback: () => void }
 type Touch = { x: number; y: number }
 const clamp = T.MathUtils.clamp
 const full = PI * 2
@@ -26,6 +28,7 @@ export class Atlas {
   private scene = new T.Scene()
   private lens = new T.PerspectiveCamera(22.5, 1, 0.08, 400)
   private islands: T.Group[] = []
+  private sculptures: T.Group[] = []
   private labels: HTMLButtonElement[] = []
   private updates: ((t: number) => void)[] = []
   private pointer = new T.Vector2()
@@ -51,6 +54,11 @@ export class Atlas {
   private active = false
   private selected = -1
   private expanded = false
+  private duels: Duels
+  private watching = false
+  private cutToStage = false
+  private fighting = !reduced.matches
+  private veil = new T.Fog(0x080b19, 500, 600)
   private pilot: Pilot
   private lifetime = new AbortController()
 
@@ -63,6 +71,8 @@ export class Atlas {
   ) {
     this.pilot = new Pilot(engine, () => this.request(), this.lifetime.signal)
     const { scene, lens } = this
+    this.duels = new Duels(engine, actions)
+    scene.fog = this.veil
     const sky = setSky(scene)
     const stardust = dust()
     this.paths = pathways(engine)
@@ -86,9 +96,13 @@ export class Atlas {
       self,
     ]
     for (const [i, build] of builders.entries()) {
-      const island = rock(engine, i)
-      const update = build(island)
+      const island = new T.Group()
+      const sculpture = rock(engine, i)
+      this.sculptures.push(sculpture)
+      island.add(sculpture)
+      const update = build(sculpture)
       if (update) this.updates.push(update)
+      this.duels.install(i, island)
       island.userData.entry = i
       scene.add(island)
       this.islands.push(island)
@@ -170,6 +184,7 @@ export class Atlas {
   }
   pause(paused: boolean) {
     this.paused = paused
+    this.last = 0
     if (paused) this.pilot.clear()
     else this.request()
   }
@@ -183,23 +198,26 @@ export class Atlas {
     const target = focus ? this.islands[this.selected]! : undefined
     const sidebar = this.expanded && focus
     const padRight = sidebar && !portrait ? Math.min(414, this.width * 0.39) + 34 : 0
-    const padBottom = sidebar && portrait ? this.height * 0.427 : 0
+    const padBottom = sidebar && portrait ? this.height * 0.474 + 19 : 0
     const scale = target ? (this.selected === 8 ? 1.26 : this.engine.nodes[this.selected * 4 + 3]!) : 1
     const visibleWidth = this.width - padRight
     const visibleHeight = this.height - padBottom
     const field = 2 * Math.tan((this.lens.fov * PI) / 360)
-    const framing = Math.max(22.75, 15.1 + 5570 / this.height, 30.4 / aspect)
+    const framing = Math.max(23.85, 16.6 + 5680 / this.height, 30.9 / aspect)
     this.distance =
       (focus
-        ? Math.max((6.34 * this.height) / visibleHeight, (5.22 * this.height) / visibleWidth) * scale
+        ? (this.watching
+            ? Math.max(3.26, 4.95 / aspect)
+            : Math.max((6.84 * this.height) / visibleHeight, (5.92 * this.height) / visibleWidth)) * scale
         : framing) / field
     this.pivot.copy(target?.position ?? v()).add(this.pan)
-    this.pivot.y += focus ? 1.04 * scale : 0.29
+    this.pivot.y += focus ? (this.watching ? floorY + 0.715 : 1.12) * scale : 0.445
+    if (this.watching) this.pivot.z += stageZ * scale
     const response = this.transition ? 4.9 : 15
     const speed = dt < 0 || reduced.matches ? 1 : 1 - Math.exp(-response * dt)
     const desiredX = padRight / 2
-    const offset = aspect < 0.91 ? 0.004 : aspect < 1.25 ? 0.028 : 0.063
-    const desiredY = focus ? padBottom / 2 - 10 : offset * this.height
+    const offset = aspect < 0.91 ? 0.004 : clamp(0.033 + (aspect - 1.06) * 0.22, 0.03, 0.087)
+    const desiredY = this.watching ? -0.043 * this.height : focus ? padBottom / 2 - 10 : offset * this.height
     this.focusBlend += ((focus ? 1 : 0) - this.focusBlend) * speed
     // Fade the other landmarks out of the inspection volume by shrinking
     // them into their anchors. Otherwise a nearer island can occlude the visit.
@@ -213,10 +231,26 @@ export class Atlas {
     this.offsetY += (desiredY - this.offsetY) * speed
     this.lens.setViewOffset(this.width, this.height, this.offsetX, this.offsetY, this.width, this.height)
     const { kernel, camera } = this.engine
+    // When stepping between duels, establish the new island in a wider
+    // shot, then ease in. Crossing the whole map at stage height would
+    // send the camera through the intervening sculptures.
+    if (this.cutToStage) {
+      kernel.orbit(
+        this.yaw,
+        this.basePitch + 0.108,
+        this.distance * 1.32,
+        this.pivot.x,
+        this.pivot.y,
+        this.pivot.z,
+        -1,
+        response,
+      )
+      this.cutToStage = false
+    }
     this.moving =
       !!kernel.orbit(
         this.yaw,
-        this.pitch + (focus ? 0.307 : aspect < 0.91 ? 0.851 : 0.595),
+        this.pitch + this.basePitch,
         this.distance / this.zoom,
         this.pivot.x,
         this.pivot.y,
@@ -235,6 +269,17 @@ export class Atlas {
           Math.abs(this.pitch) > 0.03 ||
           this.pan.lengthSq() > 0.02),
     )
+    // Sink the backdrop out of the sightline when circling behind the
+    // fighters. Keep their names on the same side as their figures.
+    const heading = cos(camera[6]!)
+    this.host.classList.toggle('reverse', this.watching && heading < 0)
+    this.sculptures.forEach((item, i) => {
+      const size = this.watching && i === this.selected ? T.MathUtils.smoothstep(heading, -0.81, -0.08) : 1
+      item.visible = size > 0.016
+      item.scale.setScalar(size)
+    })
+    this.veil.near = this.watching ? camera[8]! + 0.42 * scale : 500
+    this.veil.far = this.watching ? camera[8]! + 2.68 * scale : 600
     this.lens.position.fromArray(camera)
     this.lens.lookAt(camera[3]!, camera[4]!, camera[5]!)
     this.lens.updateMatrixWorld()
@@ -258,12 +303,19 @@ export class Atlas {
     for (const { i, island, range } of order) {
       const label = this.labels[i]!
       p.copy(island.position)
-      p.y -= island.scale.y * 0.39
+      const pitch = this.pilot.active ? 0.43 : this.engine.camera[7]!
+      p.y -= island.scale.y * 0.119
+      p.z += island.scale.y * 2.105 * Math.max(0, cos(this.yaw))
+      if (pitch < 0) p.y -= island.scale.y * 0.37
       direction.copy(p).sub(eye).normalize()
       p.project(this.lens)
       const width = entries[i]!.name.length * (small ? 6.3 : 8.5) + 16
-      const x = clamp((p.x + 1) * w * 0.5, width / 2 + 10, w - width / 2 - 10)
-      const y = (1 - p.y) * h * 0.5 + 7
+      // Nudge the outermost names away from neighboring figures.
+      const edge = Math.max(0, Math.abs(island.position.x) - 9.25)
+      const indent =
+        !this.pilot.active && !small && Math.abs(wrap(this.yaw)) < 0.1 ? Math.sign(p.x) * edge * 18 : 0
+      const x = clamp((p.x + 1) * w * 0.5 + indent, width / 2 + 10, w - width / 2 - 10)
+      const y = (1 - p.y) * h * 0.5 + 1
       const intersects = taken.some((r) => Math.abs(x - r.x) < (width + r.width) / 2 && Math.abs(y - r.y) < 24)
       const occluded = order.some((other) => {
         if (other.range >= range) return false
@@ -284,22 +336,35 @@ export class Atlas {
     }
   }
 
+  private get basePitch() {
+    return this.watching ? 0.237 : this.selected >= 0 ? 0.307 : this.width / this.height < 0.91 ? 0.851 : 0.595
+  }
+
+  setFighting(enabled: boolean) {
+    this.fighting = enabled
+    this.last = 0
+    this.request()
+  }
+
   private request() {
     if (this.active && !this.paused && !this.frame) this.frame = requestAnimationFrame(this.draw)
   }
   private draw = (now: number) => {
     this.frame = 0
-    const elapsed = now - this.last
+    if (!this.active || this.paused) return
+    const elapsed = this.last ? now - this.last : 32
     if (elapsed < 30 && !this.moving) {
       this.request()
       return
     }
     this.last = now
     this.step(Math.min(0.1, elapsed * 0.001))
-    if (!reduced.matches || this.moving) this.request()
+    if (!reduced.matches || this.fighting || this.moving) this.request()
   }
   private step(dt: number) {
     if (this.pilot.active) {
+      this.veil.near = 500
+      this.veil.far = 600
       this.moving = this.pilot.step(this.yaw, this.pitch, Math.max(dt, 0))
       const camera = this.engine.camera
       this.lens.position.fromArray(camera)
@@ -308,11 +373,14 @@ export class Atlas {
     } else this.pose(dt)
     if (!reduced.matches) clock.value += Math.max(0, dt)
     for (const update of this.updates) update(clock.value)
+    this.duels.advance(this.fighting ? Math.max(0, dt) : 0, this.lens, this.selected, this.watching)
     this.positionLabels()
     this.renderer.render(this.scene, this.lens)
   }
 
-  focus(index: number, expanded = true) {
+  focus(index: number, expanded = true, watching = false) {
+    this.cutToStage = watching && this.watching && this.selected !== index
+    this.watching = watching
     this.transition = true
     this.pilot.active = false
     this.lens.fov = this.mapFov
@@ -324,10 +392,12 @@ export class Atlas {
     this.zoom = 1
     this.yaw -= wrap(this.yaw)
     this.pitch = 0
+    if (this.active && !this.paused && (reduced.matches || this.cutToStage)) this.step(reduced.matches ? -1 : 0)
     this.request()
   }
   panel(show: boolean) {
     this.expanded = show
+    if (show && this.watching) this.focus(this.selected)
     this.transition = true
     this.request()
   }
@@ -358,8 +428,12 @@ export class Atlas {
       this.pan.clampLength(0, this.selected < 0 ? 13 : 2)
     } else {
       this.yaw -= (dx * full) / Math.max(590, this.width)
-      const start = this.selected >= 0 ? 0.307 : this.width / this.height < 0.91 ? 0.851 : 0.595
-      this.pitch = clamp(this.pitch + (dy * 3.12) / this.height, -0.19 - start, 1.53 - start)
+      const start = this.basePitch
+      this.pitch = clamp(
+        this.pitch + (dy * 3.12) / this.height,
+        (this.watching ? 0.03 : -0.19) - start,
+        1.53 - start,
+      )
     }
     this.request()
   }
@@ -377,8 +451,13 @@ export class Atlas {
       )
       .find((hit) => hit.object instanceof T.Mesh)
     let target = hit?.object
-    while (target && target.userData.entry === undefined) target = target.parent ?? undefined
-    return target?.userData.entry ?? -1
+    let duel = false
+    while (target && target.userData.entry === undefined) {
+      if (target.userData.duel) duel = true
+      target = target.parent ?? undefined
+    }
+    if (!target) return -1
+    return target.userData.entry + (duel ? entries.length : 0)
   }
 
   private bindInput() {
@@ -397,7 +476,7 @@ export class Atlas {
     host.onpointerdown = (e) => {
       if (!fingers.size) {
         moved = false
-        hit = this.pick(e)
+        hit = this.watching ? -1 : this.pick(e)
         pan = e.button !== 0 || e.shiftKey
       } else moved = true
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
@@ -406,9 +485,9 @@ export class Atlas {
     host.onpointermove = (e) => {
       const last = fingers.get(e.pointerId)
       if (!last) {
-        if (e.pointerType === 'mouse') {
+        if (e.pointerType === 'mouse' && !this.watching) {
           const target = this.pick(e)
-          this.labels.forEach((button, i) => button.classList.toggle('hover', target === i))
+          this.labels.forEach((button, i) => button.classList.toggle('hover', target % entries.length === i))
           host.classList.toggle('pointed', target >= 0)
         }
         return
@@ -429,7 +508,10 @@ export class Atlas {
     }
     host.onpointerup = (e) => {
       fingers.delete(e.pointerId)
-      if (!moved && hit >= 0 && e.button === 0) this.actions.select(hit)
+      if (!moved && hit >= 0 && e.button === 0 && !this.watching) {
+        if (hit >= entries.length) this.actions.watch(hit - entries.length)
+        else this.actions.select(hit)
+      }
     }
     host.onpointercancel = (e) => {
       fingers.delete(e.pointerId)

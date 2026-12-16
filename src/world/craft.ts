@@ -49,6 +49,7 @@ type Point = T.Vector3
 type Tone = number | T.Color
 const box = new T.BoxGeometry()
 const ball = new T.SphereGeometry(1, 20, 14)
+const bead = new T.SphereGeometry(1, 10, 7)
 const gem = new T.OctahedronGeometry(1)
 const chunk = new T.DodecahedronGeometry(1)
 const yAxis = v(0, 1, 0)
@@ -98,6 +99,13 @@ export function glows(xyz: number[] | Float32Array, rgb: number[], sizes: number
 // Bake each rigid sculpture into indexed meshes, one draw per finish.
 // This avoids submitting thousands of separate bricks, leaves and jewels.
 export class Workshop {
+  constructor(private miniature = false) {}
+
+  // A jointed miniature packs all finishes into one vertex buffer.
+  parts() {
+    return this.surfaces.entries()
+  }
+
   private surfaces = new Map<Finish, VertexData>()
   private xyz: number[] = []
   private rgb: number[] = []
@@ -151,7 +159,7 @@ export class Workshop {
   }
 
   orb(at: Point, size: Point, color: Tone, style: Finish = 'gilded', rot?: T.Euler) {
-    this.add(ball, color, style, at, size, rot)
+    this.add(this.miniature ? bead : ball, color, style, at, size, rot)
   }
 
   jewel(at: Point, size: Point, color: Tone, style: Finish = 'gilded', rot?: T.Euler) {
@@ -194,7 +202,14 @@ export class Workshop {
   }
 
   ring(at: Point, r: number, wire: number, color: Tone, style: Finish = 'gilded', rot = new T.Euler()) {
-    this.add(new T.TorusGeometry(r, wire, 6, 64), color, style, at, v(1, 1, 1), rot)
+    this.add(
+      new T.TorusGeometry(r, wire, this.miniature ? 4 : 6, this.miniature ? 24 : 64),
+      color,
+      style,
+      at,
+      v(1, 1, 1),
+      rot,
+    )
   }
 
   halo(at: Point, r: number, wire: number, color: Tone, style: Finish = 'gilded') {

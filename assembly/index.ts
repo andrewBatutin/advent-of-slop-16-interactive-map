@@ -234,6 +234,18 @@ export function fly(azimuth: f64, elevation: f64, right: f64, climb: f64, forwar
       oy = nodes[i * 4 + 1],
       oz = nodes[i * 4 + 2]
     const size: f64 = i == 8 ? 1.26 : nodes[i * 4 + 3]
+    // Rounded bounds around the narrow projecting terrace. Keep flight
+    // at eye level clear of the figures and the overhanging floor.
+    const edgeX = px - clamp(px, ox - size * 1.23, ox + size * 1.23)
+    const edgeY = py - clamp(py, oy + 0.045 * size, oy + 0.97 * size)
+    const edgeZ = pz - oz - size * 2.04
+    const edge = Math.sqrt(edgeX * edgeX + edgeY * edgeY + edgeZ * edgeZ)
+    if (edge < 1.17 * size && edge > 0) {
+      const push = (1.17 * size) / edge - 1
+      px += edgeX * push
+      py += edgeY * push
+      pz += edgeZ * push
+    }
     const h = clamp(py, oy - 0.62 * size, oy + 1.66 * size)
     const ax = px - ox,
       ay = py - h,
@@ -249,3 +261,5 @@ export function fly(azimuth: f64, elevation: f64, right: f64, climb: f64, forwar
   const moving = orbit(azimuth, elevation, 1, px - dx, py - dy, pz - dz, dt, 24)
   return moving || Math.abs(vx) + Math.abs(vy) + Math.abs(vz) > 0.0002
 }
+
+export { startDuels, duelBuffer, cueBuffer, cueCapacity, duelStep } from './duels'

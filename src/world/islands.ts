@@ -133,7 +133,7 @@ export function rock(engine: Engine, index: number) {
   if (center || index === 3 || index === 6) {
     for (let i = 0; i < 8; i++) {
       const a = (i * PI) / 4 + PI / 8
-      spire(b, polar(a, 1.5, 0), cos(a) > 0.5 ? 0.65 : 1.31, 0.145, iron)
+      if (cos(a) < 0.5) spire(b, polar(a, 1.5, 0), 1.31, 0.145, iron)
     }
   }
   if (index !== 1 && index !== 5) {
@@ -145,7 +145,7 @@ export function rock(engine: Engine, index: number) {
     b.halo(v(0, 0.47), 0.48, 0.015, tint, 'lit')
     b.glow(v(0, 0.51, 0), tint, 2.7, 0.63)
     for (let i = 0; i < 19; i++) {
-      const a = (i % 2 === 0 ? 1 : -1) * (0.43 + rand() * 1.21)
+      const a = (i % 2 === 0 ? 1 : -1) * (0.81 + rand() * 1.04)
       const p = polar(a, 0.95 + rand() * 0.443, 0.175)
       const h = 0.07 + rand() * 0.264
       const r = 0.021 + 0.021 * rand()

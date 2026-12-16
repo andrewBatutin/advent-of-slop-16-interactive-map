@@ -70,3 +70,75 @@ assert.ok(Math.hypot(view[0], view[2]) > 2, 'Flight entered the central platform
 for (let i = 0; i < 700; i++) engine.fly(1, 0.5, 1, 1, 0, 1 / 30)
 assert.ok(Math.hypot(view[0], view[2]) < 23.001 && view[1] <= 14.01)
 console.log('Wasm verified: 361 rotations, 32 paths, terrain, camera and flight bounds')
+
+// Exercise the public float layout consumed by the WebGL rigs, including
+// the transient event stream. No DOM, wall clock or rendering required.
+function simulation(kernel) {
+  kernel.startDuels()
+  const buffer = kernel.memory.buffer
+  const actors = new Float32Array(buffer, kernel.duelBuffer(), 18 * 10)
+  const events = new Float32Array(buffer, kernel.cueBuffer(), kernel.cueCapacity() * 4)
+  return { actors, events, buffer }
+}
+const { actors, events, buffer } = simulation(engine)
+const twin = (
+  await WebAssembly.instantiate(binary, {
+    env: {
+      abort() {
+        assert.fail('Wasm aborted')
+      },
+    },
+  })
+).instance.exports
+const replay = simulation(twin)
+// Uneven rendering cadences must land on identical simulation frames.
+for (let i = 0; i < 100; i++) {
+  engine.duelStep(0.1)
+  twin.duelStep(0.033)
+  twin.duelStep(0.067)
+}
+assert.deepEqual(actors, replay.actors)
+const moves = Array.from({ length: 18 }, () => new Set())
+const signals = Array.from({ length: 9 }, () => new Set())
+const lastWin = Array(9).fill(0)
+const winners = Array(18).fill(0)
+let hits = 0
+for (let i = 0; i < 9000; i++) {
+  const count = engine.duelStep(0.1)
+  assert.ok(count >= 0 && count < engine.cueCapacity())
+  for (let j = 0; j < count; j++) {
+    const [actor, cue, x, z] = events.subarray(j * 4, j * 4 + 4)
+    assert.ok(Math.abs(x) < 2 && Math.abs(z) < 0.61)
+    const pair = actor >> 1
+    signals[pair].add(cue)
+    if (cue === 2) hits++
+    if (cue === 5) {
+      assert.equal(actors[(actor ^ 1) * 10 + 4], 0)
+      lastWin[pair] = i
+      winners[actor]++
+    }
+  }
+  for (let k = 0; k < 18; k++) {
+    const [x, z, move, phase, will, wins, orbX, orbZ, age, blessing] = actors.subarray(k * 10, k * 10 + 10)
+    const distance = x * (k % 2 ? 1 : -1)
+    assert.ok(distance >= 0.489 && distance < 1.561 && Math.abs(z) < 0.3)
+    assert.ok(phase >= 0 && phase < 1.011 && will >= 0 && will <= 100 && blessing >= 0)
+    assert.ok(wins >= winners[k] && Math.abs(orbX) < 2 && Math.abs(orbZ) < 1.6 && age <= 0.8)
+    assert.ok(i - lastWin[k >> 1] < 650, 'A duel stalled')
+    moves[k].add(move)
+  }
+}
+for (const [i, set] of moves.entries()) {
+  assert.ok(winners[i] > 3, 'Every combatant should be able to win')
+  for (const state of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10])
+    assert.ok(set.has(state), 'Missing move ' + state + ' for ' + i)
+}
+for (const set of signals) assert.equal(set.size, 7)
+assert.equal(engine.memory.buffer, buffer, 'Simulation grew its linear memory')
+console.log(
+  'Wasm duels verified: 18 agents,',
+  hits,
+  'hits,',
+  winners.reduce((a, b) => a + b),
+  'rounds in 15 simulated minutes',
+)

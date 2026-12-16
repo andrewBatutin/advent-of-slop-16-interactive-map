@@ -52,6 +52,33 @@ try {
       if (r.status() >= 400) errors.push(r.url() + ' ' + r.status())
       loaded.add(r.url())
     })
+    // Tap the real effects bus after compression, leaving the score out of
+    // the measurement. Check actual waveforms independently from UI state.
+    if (!fallback)
+      await page.addInitScript(() => {
+        const Native = window.AudioContext
+        window.effectProbe = { peak: 0, events: 0 }
+        window.AudioContext = class extends Native {
+          createStereoPanner() {
+            ++window.effectProbe.events
+            return super.createStereoPanner()
+          }
+          createDynamicsCompressor() {
+            const bus = super.createDynamicsCompressor()
+            const analyser = this.createAnalyser()
+            analyser.fftSize = 8192
+            bus.connect(analyser)
+            const data = new Float32Array(analyser.fftSize)
+            setInterval(() => {
+              analyser.getFloatTimeDomainData(data)
+              let peak = 0
+              for (const sample of data) peak = Math.max(peak, Math.abs(sample))
+              window.effectProbe.peak = Math.max(peak, window.effectProbe.peak)
+            }, 70)
+            return bus
+          }
+        }
+      })
     if (fallback)
       await page.addInitScript(() => {
         const original = HTMLCanvasElement.prototype.getContext
@@ -79,6 +106,8 @@ try {
   assert.equal(await page.locator('advent-badge').getAttribute('name'), 'Interactive map')
   assert.ok(![...loaded].some((url) => url.endsWith('.mp3')))
   await capture(page, 'preview')
+  assert.equal(await page.getAttribute('#pause-duels', 'aria-label'), 'Pause duels')
+  assert.equal(await page.evaluate(() => window.effectProbe.events), 0)
   console.log('3D map, WebAssembly, Day 16 and preview verified on', url)
 
   // Test delivery and decoding, not just the button label.
@@ -89,6 +118,12 @@ try {
   await click('#guide')
   await page.locator('#volume').press('ArrowLeft')
   assert.equal(await audio.evaluate((el) => el.volume), 0.63)
+  assert.equal(await page.getAttribute('#enable-fx', 'aria-pressed'), 'true')
+  await page.locator('#effect-volume').press('ArrowLeft')
+  assert.equal(await page.inputValue('#effect-volume'), '60')
+  assert.equal(await audio.evaluate((el) => el.volume), 0.63)
+  await click('#enable-fx')
+  assert.equal(await page.getAttribute('#enable-fx', 'aria-pressed'), 'false')
   await click('#close')
   await click('#sound')
   assert.ok(await audio.evaluate((el) => el.paused))
@@ -150,6 +185,103 @@ try {
   console.log('Orbit, projection, ray picking, visits, crossings and flight verified')
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.waitForFunction(
+    () => document.querySelector('#pause-duels').getAttribute('aria-label') === 'Resume duels',
+  )
+  await click('#duels')
+  await page.waitForSelector('#scoreboard .will[aria-valuenow]')
+  const score = () =>
+    page
+      .locator('#scoreboard')
+      .evaluate(
+        (e) => e.innerText + [...e.querySelectorAll('.will')].map((m) => m.getAttribute('aria-valuenow')).join(),
+      )
+  const beforePause = await score()
+  await page.waitForTimeout(360)
+  assert.equal(await score(), beforePause)
+  const duelNames = new Set()
+  for (let i = 0; i < 9; i++) {
+    await frames()
+    const pair = await page.locator('.fighter h2').allTextContents()
+    assert.equal(pair.length, 2)
+    pair.forEach((name) => duelNames.add(name))
+    assert.equal(await is('#reading'), false)
+    assert.equal(await is('#scoreboard'), true)
+    await click('#next')
+  }
+  assert.equal(duelNames.size, 18)
+  await click('#prev')
+  assert.equal(await page.textContent('#keeper h2'), 'Pearl Guard')
+  await click('#expand')
+  assert.ok(await is('#reading'))
+  assert.equal(await is('#scoreboard'), false)
+  await click('#watch')
+  assert.ok(await is('#scoreboard'))
+  await click('#next')
+  assert.equal(await page.textContent('#keeper h2'), 'The Witness')
+  await frames()
+  await capture(page, 'witness')
+  await page.mouse.move(930, 308)
+  await page.mouse.down()
+  await page.mouse.move(330, 308, { steps: 7 })
+  await page.mouse.up()
+  await frames()
+  assert.ok(await is('#world.reverse'))
+  const keeper = await page.locator('#keeper').boundingBox()
+  const adversary = await page.locator('#shade').boundingBox()
+  assert.ok(keeper.x > adversary.x, 'Duel indicators must follow the orbit')
+  await click('#reset')
+  await frames()
+  assert.ok(!(await is('#world.reverse')))
+  await click('#effects')
+  assert.equal(await page.getAttribute('#effects', 'aria-pressed'), 'true')
+  assert.ok(await audio.evaluate((el) => el.paused))
+  await page.evaluate(() => {
+    window.effectProbe.peak = 0
+  })
+  const round = Number(await page.getAttribute('#scoreboard', 'data-round'))
+  await click('#tour')
+  assert.equal(await page.getAttribute('#tour', 'aria-pressed'), 'true')
+  await click('#pause-duels')
+  await page.waitForFunction(() => window.effectProbe.peak > 0.003, undefined, { timeout: 15000 })
+  const probe = await page.evaluate(() => window.effectProbe)
+  assert.ok(probe.peak < 1, 'Effects bus clipped')
+  await page.waitForFunction(
+    () => document.querySelector('#keeper h2').textContent === 'Moth Pilgrim',
+    undefined,
+    { timeout: 75000 },
+  )
+  await click('#tour')
+  await click('#prev')
+  await page.waitForFunction(
+    (start) =>
+      document.querySelector('#keeper h2').textContent === 'The Witness' &&
+      +document.querySelector('#scoreboard').dataset.round > start,
+    round,
+  )
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('#scoreboard .will')].every((el) => +el.getAttribute('aria-valuenow') > 0),
+  )
+  await click('#pause-duels')
+  await click('#effects')
+  const stopped = await page.evaluate(() => window.effectProbe.events)
+  const stoppedScore = await score()
+  await page.waitForTimeout(400)
+  assert.equal(await page.evaluate(() => window.effectProbe.events), stopped)
+  assert.equal(stoppedScore, await score())
+  await click('#home')
+  await frames()
+  assert.equal(await page.getAttribute('#tour', 'aria-pressed'), 'false')
+  // Hit the center of the actual terrace, separate from its landmark.
+  const self = await page.locator('[data-landmark=self]').boundingBox()
+  await page.mouse.click(self.x + self.width / 2, self.y - 24)
+  await page.waitForSelector('#scoreboard')
+  assert.equal(await page.textContent('#shade h2'), 'Division')
+  await click('#home')
+  console.log(
+    'All nine duels, pause, live AI, auto tour, reverse orbit, renewal, terrace picking and synthesized effects verified. Peak',
+    probe.peak,
+  )
   await page.setViewportSize({ width: 1440, height: 900 })
   await frames()
   for (const label of await page.locator('.site-label').all()) {
@@ -193,6 +325,16 @@ try {
   await phone.waitForSelector('#reading')
   await phone.waitForTimeout(1150)
   await capture(phone, 'reading')
+  await phone.tap('#watch')
+  await phone.waitForSelector('#scoreboard')
+  await phone.waitForTimeout(1150)
+  await capture(phone, 'battle-phone')
+  await phone.tap('#pause-duels')
+  await phone.tap('#prev')
+  assert.equal(await phone.textContent('#landmark-title'), 'The Self')
+  assert.ok(await phone.isVisible('#scoreboard'))
+  await phone.tap('#next')
+  await phone.tap('#pause-duels')
   await phone.tap('#home')
   await phone.waitForTimeout(1050)
   const transform = () => phone.locator('[data-landmark=soul]').evaluate((el) => el.style.transform)
@@ -240,6 +382,7 @@ try {
   await phone.close()
   const classic = await open({}, true)
   assert.ok(await classic.locator('#field').isVisible())
+  assert.equal(await classic.isVisible('#duels'), false)
   await classic.locator('.node.soul').click()
   assert.equal(await classic.textContent('#heading'), 'The Soul')
   console.log('Touch, pinch, joystick, responsive layouts and non-WebGL fallback verified')
