@@ -2,3 +2,5 @@ node_modules/
 dist/
 .DS_Store
 .pnpm-store/
+src/world/atlas.wasm
+__pycache__/

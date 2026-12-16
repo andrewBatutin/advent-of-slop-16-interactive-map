@@ -3,18 +3,23 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview"
+    "dev": "pnpm engine && vite",
+    "build": "pnpm engine && node tests/engine.mjs && tsc && vite build",
+    "preview": "vite preview",
+    "engine": "asc assembly/index.ts --outFile src/world/atlas.wasm --optimize --runtime stub --noAssert",
+    "test": "pnpm build && node tests/atlas.mjs"
   },
   "packageManager": "pnpm@11.5.2",
   "devDependencies": {
+    "@types/three": "^0.187.0",
+    "assemblyscript": "^0.28.21",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.1",
-    "@fontsource/eb-garamond": "^5.3.1"
+    "@fontsource/eb-garamond": "^5.3.1",
+    "three": "^0.187.0"
   }
 }
