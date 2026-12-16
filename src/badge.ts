@@ -9,15 +9,15 @@ const css = `
     display: flex;
     max-width: 100vw;
     white-space: nowrap;
-    background: #0f3b2d;
-    font: 700 0.8125rem/1.2 system-ui, sans-serif;
+    background: #422f21;
+    font: 600 15px/1.2 'EB Garamond', Georgia, serif;
   }
   a,
   button {
     flex: none;
   }
   a {
-    padding: 0.35rem 0.6rem;
+    padding: 5px 10px;
     color: #f6ecd6;
     text-decoration: none;
   }
@@ -28,21 +28,21 @@ const css = `
     font-weight: 400;
   }
   .day {
-    background: #b8232f;
+    background: #922c1d;
   }
   /* Always one row: where the window is too narrow for it, the name is cut short. */
   .name {
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
-    color: #e2ab2f;
+    color: #f3d49c;
     text-overflow: ellipsis;
   }
   button {
     border: 0;
-    padding: 0.35rem 0.6rem;
+    padding: 5px 10px;
     background: none;
-    color: #e2ab2f;
+    color: #f3d49c;
     font: inherit;
     text-align: left;
     cursor: pointer;
@@ -51,8 +51,8 @@ const css = `
     text-decoration: underline;
   }
   .share {
-    background: #e2ab2f;
-    color: #1c1a17;
+    background: #f3d49c;
+    color: #391d11;
   }
   .menu {
     position: absolute;
@@ -60,7 +60,7 @@ const css = `
     right: 0;
     display: flex;
     flex-direction: column;
-    background: #0f3b2d;
+    background: #422f21;
   }
   .menu[hidden] {
     display: none;

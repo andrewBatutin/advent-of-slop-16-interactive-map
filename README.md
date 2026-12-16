@@ -1,32 +1,19 @@
-# My Advent of AI Slop entry
+# Atlas of the Soul
 
-A template for [Advent of AI Slop](https://advent-of-slop.quesma.com): one small web page a day, 1 to 24 December
-2026, built with any AI tool and published on your own GitHub Pages. One copy of this template per day.
+[Explore the map](https://andrewbatutin.github.io/advent-of-slop-16-interactive-map/) · [Advent of AI Slop](https://advent-of-slop.quesma.com/day/16/), Day 16
 
-1. **Use this template** (the green button above) to make your own copy. Owner: you. Visibility: public. Name: the
-   one shown behind the day's door, such as `advent-of-slop-01-living-fishtank`.
-2. Switch on publishing, as below.
-3. Tell your coding agent what you want to build, and give it the instructions shown next to the day's idea.
+Eight symbols occupy the vertices of a [16-cell](https://en.wikipedia.org/wiki/16-cell), a four-dimensional figure with four pairs of opposite points. The Self sits at its center. Turn the slider to rotate in two perpendicular planes, drag to change the view, or zoom and pan. Select a symbol for a scene, a reflection, and a question.
 
-## Publishing
+## Sources
 
-Every push to `main` publishes the page at `https://<you>.github.io/<repository>/`. GitHub needs it switched on
-once per repository:
+- [C. G. Jung, *The Red Book: Liber Novus*](https://www.jungiananalysts.org.uk/wp-content/uploads/2016/10/C.-G.-Jung-Liber-Novus-The-Red-Book.pdf), edited by Sonu Shamdasani. Entries cite *Liber Primus*, *Liber Secundus*, *Scrutinies*, and the editor’s introduction. The retellings, questions, geometry, and symbolic pairings are original interpretations.
+- [EB Garamond](https://fontsource.org/fonts/eb-garamond) and [Cinzel](https://fontsource.org/fonts/cinzel) are served locally.
+- The page uses the [Quesma template](https://github.com/QuesmaOrg/advent-of-slop-template) and its sharing badge.
 
-- **Settings > Pages > Source: GitHub Actions**
-- or, with the GitHub CLI: `gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow`
+## How it was made
 
-If a "Publish" run failed before that, open it in the **Actions** tab and press **Re-run all jobs**.
+OpenAI Codex running GPT-6 wrote the TypeScript and SVG map, drew the illustrated plates and landscape with Python, and tested it with Playwright. Web Audio synthesizes the optional soundscape. The session recorded 2,525,675 tokens through preview capture, including 2,432,098 cached input tokens and 23,881 output tokens.
 
-## More
+## Run locally
 
-Step by step, from no GitHub account at all: [how to start](https://advent-of-slop.quesma.com/start/).
-
-It is Vite and TypeScript with pnpm, and a workflow that publishes every push to `main`. What you build is yours
-to choose. Details for you and your agent: [AGENTS.md](AGENTS.md).
-
-```sh
-pnpm install
-pnpm dev      # http://localhost:5173/
-pnpm build
-```
+Use `pnpm install`, then `pnpm dev`. With Chrome installed, run `node tests/atlas.mjs` against the development server. Run `pnpm build` to check types and build the static site. GitHub Actions publishes pushes to `main`.
